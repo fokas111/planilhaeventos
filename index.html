@@ -11,6 +11,10 @@
     <!-- Ícones Lucide -->
     <script src="https://unpkg.com/lucide@latest"></script>
 
+    <!-- BIBLIOTECAS PDF (Novas) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+
     <style>
         /* Ajuste fino para sliders */
         input[type=range]::-webkit-slider-thumb {
@@ -48,7 +52,7 @@
                     <i data-lucide="settings" class="w-4 h-4"></i> Configurar Taxas
                 </button>
                 <button onclick="exportarPDF()" class="bg-blue-600 hover:bg-blue-500 px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 shadow-lg transition">
-                    <i data-lucide="download" class="w-4 h-4"></i> Exportar Orçamento
+                    <i data-lucide="download" class="w-4 h-4"></i> Exportar PDF
                 </button>
             </div>
         </div>
@@ -211,8 +215,9 @@
                 <div class="p-4 bg-slate-50 border-t border-slate-200">
                     <button onclick="salvarOrcamento()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 rounded-lg flex items-center justify-center gap-2 transition">
                         <i data-lucide="save" class="w-4 h-4"></i>
-                        Salvar Orçamento
+                        Salvar Localmente
                     </button>
+                    <p id="msg-salvo" class="text-center text-xs text-green-600 mt-2 hidden">Salvo com sucesso!</p>
                 </div>
             </div>
 
@@ -263,8 +268,22 @@
             custoFinanceiro: 1.5
         };
 
+        // Estado atual do cálculo (para exportação)
+        let estadoAtual = {
+            totalVariavel: 0,
+            totalFixo: 0,
+            custoTotalOperacional: 0,
+            precoVenda: 0,
+            lucroLiquido: 0,
+            roi: 0,
+            itensSelecionados: []
+        };
+
         // --- 2. INICIALIZAÇÃO DA UI ---
         function initUI() {
+            // Recuperar do LocalStorage se existir
+            const savedData = localStorage.getItem('orcamento_atual');
+            
             // Preencher Selects
             const buffetSelect = document.getElementById('select-buffet');
             DB_ITENS.buffet.forEach(item => {
@@ -297,6 +316,13 @@
             // Inicializar Ícones
             lucide.createIcons();
             
+            // Se tiver dados salvos, tentar restaurar (Básico)
+            if (savedData) {
+                const data = JSON.parse(savedData);
+                document.getElementById('input-cliente').value = data.cliente || '';
+                document.getElementById('input-qtd').value = data.qtd || 100;
+            }
+
             // Rodar cálculo inicial
             calcular();
         }
@@ -323,6 +349,9 @@
             document.getElementById('val-margem').textContent = margemAlvo + '%';
             document.getElementById('val-imposto').textContent = impostoTotal + '%';
 
+            // Resetar itens
+            estadoAtual.itensSelecionados = [];
+
             // 1. Custo Variável
             let custoVarUnit = 0;
             const buffetId = document.getElementById('select-buffet').value;
@@ -331,8 +360,14 @@
             const itemBuffet = DB_ITENS.buffet.find(i => i.id === buffetId);
             const itemBebida = DB_ITENS.bebidas.find(i => i.id === bebidaId);
 
-            if (itemBuffet) custoVarUnit += itemBuffet.custoPorPax;
-            if (itemBebida) custoVarUnit += itemBebida.custoPorPax;
+            if (itemBuffet) {
+                custoVarUnit += itemBuffet.custoPorPax;
+                estadoAtual.itensSelecionados.push({nome: itemBuffet.nome, val: itemBuffet.custoPorPax * qtd, tipo: 'Variável'});
+            }
+            if (itemBebida) {
+                custoVarUnit += itemBebida.custoPorPax;
+                estadoAtual.itensSelecionados.push({nome: itemBebida.nome, val: itemBebida.custoPorPax * qtd, tipo: 'Variável'});
+            }
 
             const totalVariavel = custoVarUnit * qtd;
 
@@ -342,7 +377,10 @@
                 const group = chk.dataset.group;
                 const id = chk.value;
                 const item = DB_ITENS[group].find(i => i.id === id);
-                if (item) totalFixo += item.custoFixo;
+                if (item) {
+                    totalFixo += item.custoFixo;
+                    estadoAtual.itensSelecionados.push({nome: item.nome, val: item.custoFixo, tipo: 'Fixo'});
+                }
             });
 
             const custoTotalOperacional = totalVariavel + totalFixo;
@@ -360,6 +398,14 @@
 
             const lucroLiquido = precoVenda * (margemAlvo / 100);
             const roi = custoTotalOperacional > 0 ? (lucroLiquido / custoTotalOperacional) * 100 : 0;
+
+            // Guardar no estado global para exportação
+            estadoAtual.totalVariavel = totalVariavel;
+            estadoAtual.totalFixo = totalFixo;
+            estadoAtual.custoTotalOperacional = custoTotalOperacional;
+            estadoAtual.precoVenda = precoVenda;
+            estadoAtual.lucroLiquido = lucroLiquido;
+            estadoAtual.roi = roi;
 
             // --- 4. ATUALIZAR DOM ---
             document.getElementById('impacto-variavel').textContent = formatBRL(totalVariavel);
@@ -388,17 +434,101 @@
             return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
         }
 
+        // --- 4. FUNÇÕES DE AÇÃO (SALVAR E EXPORTAR) ---
+
         function salvarOrcamento() {
             const cliente = document.getElementById('input-cliente').value;
+            const qtd = document.getElementById('input-qtd').value;
+            
             if(!cliente) {
                 alert("Por favor, preencha o nome do cliente.");
                 return;
             }
-            alert(`Orçamento para ${cliente} salvo com sucesso! (Simulação)`);
+
+            // Salvar no LocalStorage (Navegador)
+            const dadosParaSalvar = {
+                cliente: cliente,
+                qtd: qtd,
+                data: new Date().toISOString()
+            };
+            
+            localStorage.setItem('orcamento_atual', JSON.stringify(dadosParaSalvar));
+
+            // Feedback Visual
+            const msg = document.getElementById('msg-salvo');
+            msg.classList.remove('hidden');
+            setTimeout(() => {
+                msg.classList.add('hidden');
+            }, 3000);
+            
+            console.log("Dados salvos no navegador:", dadosParaSalvar);
         }
 
         function exportarPDF() {
-            alert("A funcionalidade de gerar PDF requer bibliotecas adicionais (ex: jsPDF), mas pode ser integrada aqui facilmente.");
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+
+            const cliente = document.getElementById('input-cliente').value || "Cliente Não Informado";
+            const qtd = document.getElementById('input-qtd').value || 0;
+
+            // Cabeçalho
+            doc.setFontSize(18);
+            doc.setTextColor(30, 41, 59); // Slate 800
+            doc.text("Orçamento de Evento", 14, 20);
+            
+            doc.setFontSize(10);
+            doc.setTextColor(100);
+            doc.text(`Gerado em: ${new Date().toLocaleDateString('pt-BR')}`, 14, 26);
+
+            // Dados do Cliente
+            doc.autoTable({
+                startY: 35,
+                head: [['Informações do Cliente', 'Detalhes']],
+                body: [
+                    ['Empresa / Cliente', cliente],
+                    ['Número de Pax (Convidados)', qtd + ' pessoas'],
+                    ['ROI Projetado', estadoAtual.roi.toFixed(1) + '%']
+                ],
+                theme: 'striped',
+                headStyles: { fillColor: [30, 58, 138] } // Blue 800
+            });
+
+            // Tabela de Custos Selecionados
+            const itensTable = estadoAtual.itensSelecionados.map(item => [
+                item.nome,
+                item.tipo,
+                formatBRL(item.val)
+            ]);
+
+            doc.autoTable({
+                startY: doc.lastAutoTable.finalY + 10,
+                head: [['Item / Serviço', 'Categoria', 'Custo Total']],
+                body: itensTable,
+                theme: 'grid',
+                headStyles: { fillColor: [71, 85, 105] } // Slate 600
+            });
+
+            // Resumo Financeiro
+            doc.autoTable({
+                startY: doc.lastAutoTable.finalY + 10,
+                head: [['Resumo Financeiro', 'Valores']],
+                body: [
+                    ['Custo Variável Total', formatBRL(estadoAtual.totalVariavel)],
+                    ['Custo Fixo Total', formatBRL(estadoAtual.totalFixo)],
+                    ['CUSTO OPERACIONAL', formatBRL(estadoAtual.custoTotalOperacional)],
+                    ['-----------------', '-----------------'],
+                    ['PREÇO DE VENDA SUGERIDO', formatBRL(estadoAtual.precoVenda)],
+                    ['Lucro Líquido Estimado', formatBRL(estadoAtual.lucroLiquido)]
+                ],
+                theme: 'plain',
+                columnStyles: {
+                    0: { fontStyle: 'bold' },
+                    1: { halign: 'right' }
+                }
+            });
+
+            // Salvar arquivo
+            doc.save(`Orcamento_${cliente.replace(/\s+/g, '_')}.pdf`);
         }
 
         // Listeners Globais
