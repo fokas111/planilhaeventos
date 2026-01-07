@@ -1,406 +1,416 @@
-import React, { useState, useEffect } from 'react';
-import { Save, Calculator, Trash2, PieChart, Users, DollarSign, Briefcase, ChevronRight, Settings, Download } from 'lucide-react';
-
-// --- 1. BASE DE DADOS DE CUSTOS (SIMULAÇÃO DAS ABAS DE DADOS DO EXCEL) ---
-const DB_ITENS = {
-  buffet: [
-    { id: 'b1', nome: "Menu Coquetel Volante", custoPorPax: 85.00, tipo: 'variavel' },
-    { id: 'b2', nome: "Jantar Empratado Premium", custoPorPax: 145.00, tipo: 'variavel' },
-    { id: 'b3', nome: "Ilhas Gastronômicas", custoPorPax: 110.00, tipo: 'variavel' },
-  ],
-  bebidas: [
-    { id: 'd1', nome: "Open Bar Standard (Cerveja/Refri)", custoPorPax: 45.00, tipo: 'variavel' },
-    { id: 'd2', nome: "Open Bar Premium (Importados)", custoPorPax: 95.00, tipo: 'variavel' },
-    { id: 'd3', nome: "Sem alcoólicos", custoPorPax: 25.00, tipo: 'variavel' },
-  ],
-  estrutura: [
-    { id: 'e1', nome: "Locação Salão Principal", custoFixo: 5000.00, tipo: 'fixo' },
-    { id: 'e2', nome: "Sonorização e Iluminação Básica", custoFixo: 2500.00, tipo: 'fixo' },
-    { id: 'e3', nome: "Painel de LED + DJ", custoFixo: 4000.00, tipo: 'fixo' },
-  ],
-  staff: [
-    { id: 's1', nome: "Equipe Segurança/Limpeza", custoFixo: 1200.00, tipo: 'fixo' },
-    { id: 's2', nome: "Coordenador de Evento", custoFixo: 800.00, tipo: 'fixo' },
-    { id: 's3', nome: "Recepcionistas (2)", custoFixo: 600.00, tipo: 'fixo' },
-  ]
-};
-
-export default function PortalOrcamentos() {
-  // --- ESTADOS DO FORMULÁRIO ---
-  const [cliente, setCliente] = useState('');
-  const [dataEvento, setDataEvento] = useState('');
-  const [qtdConvidados, setQtdConvidados] = useState(100);
-  
-  // Seleções
-  const [selecoes, setSelecoes] = useState({
-    buffet: '',
-    bebidas: '',
-    estrutura: [], // Array de IDs
-    staff: []      // Array de IDs
-  });
-
-  // Parâmetros Financeiros (Regras do Excel)
-  const [paramsFinanceiros, setParamsFinanceiros] = useState({
-    impostoTotal: 16.33, // Soma de ISS, PIS, COFINS típica de eventos
-    comissaoVendedor: 3.0,
-    margemLucroAlvo: 25.0, // Meta de lucro líquido
-    custoFinanceiro: 1.5   // Taxa de cartão/boleto
-  });
-
-  // Resultados Calculados (DRE do Evento)
-  const [dre, setDre] = useState({
-    custoVariavelTotal: 0,
-    custoFixoTotal: 0,
-    custoTotalEvento: 0,
-    custoPorCabeca: 0,
-    precoVendaSugerido: 0,
-    impostosValor: 0,
-    comissoesValor: 0,
-    lucroLiquidoEstimado: 0,
-    roi: 0
-  });
-
-  // --- MOTOR DE CÁLCULO (REPLICAÇÃO DAS FÓRMULAS DO EXCEL) ---
-  useEffect(() => {
-    calcularDRE();
-  }, [qtdConvidados, selecoes, paramsFinanceiros]);
-
-  const calcularDRE = () => {
-    // 1. Apurar Custos Variáveis (Dependem do Nº Pax)
-    let custoVarUnit = 0;
-    const itemBuffet = DB_ITENS.buffet.find(i => i.id === selecoes.buffet);
-    const itemBebida = DB_ITENS.bebidas.find(i => i.id === selecoes.bebidas);
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calculadora de Eventos V1.12</title>
     
-    if (itemBuffet) custoVarUnit += itemBuffet.custoPorPax;
-    if (itemBebida) custoVarUnit += itemBebida.custoPorPax;
+    <!-- Tailwind CSS (Estilo) -->
+    <script src="https://cdn.tailwindcss.com"></script>
     
-    const totalVariavel = custoVarUnit * qtdConvidados;
+    <!-- Ícones Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
 
-    // 2. Apurar Custos Fixos (Independem do Nº Pax)
-    let totalFixo = 0;
-    selecoes.estrutura.forEach(id => {
-      const item = DB_ITENS.estrutura.find(i => i.id === id);
-      if (item) totalFixo += item.custoFixo;
-    });
-    selecoes.staff.forEach(id => {
-      const item = DB_ITENS.staff.find(i => i.id === id);
-      if (item) totalFixo += item.custoFixo;
-    });
+    <style>
+        /* Ajuste fino para sliders */
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #2563eb;
+            cursor: pointer;
+            margin-top: -6px;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #e2e8f0;
+            border-radius: 2px;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 font-sans text-slate-800 flex flex-col min-h-screen">
 
-    const custoTotalOperacional = totalVariavel + totalFixo;
-
-    // 3. Cálculo de Formação de Preço (Gross Up)
-    // Fórmula: Preço = Custo / (1 - (Impostos% + Comissao% + Margem% + CustoFin%))
-    // Isso garante que SOBRE a margem líquida desejada DEPOIS de pagar tudo.
-    
-    const somaPercentuaisDeducoes = (
-      paramsFinanceiros.impostoTotal + 
-      paramsFinanceiros.comissaoVendedor + 
-      paramsFinanceiros.custoFinanceiro +
-      paramsFinanceiros.margemLucroAlvo
-    ) / 100;
-
-    // Trava de segurança para não dividir por zero ou negativo
-    const divisor = 1 - somaPercentuaisDeducoes;
-    let precoVenda = 0;
-
-    if (divisor > 0) {
-      precoVenda = custoTotalOperacional / divisor;
-    } else {
-      precoVenda = custoTotalOperacional * 1.5; // Fallback se margens forem irreais
-    }
-
-    // 4. Distribuição dos Valores (A DRE)
-    const impostosValor = precoVenda * (paramsFinanceiros.impostoTotal / 100);
-    const comissoesValor = precoVenda * (paramsFinanceiros.comissaoVendedor / 100);
-    const custoFinValor = precoVenda * (paramsFinanceiros.custoFinanceiro / 100);
-    const lucroLiquido = precoVenda * (paramsFinanceiros.margemLucroAlvo / 100);
-
-    setDre({
-      custoVariavelTotal: totalVariavel,
-      custoFixoTotal: totalFixo,
-      custoTotalEvento: custoTotalOperacional,
-      custoPorCabeca: qtdConvidados > 0 ? custoTotalOperacional / qtdConvidados : 0,
-      precoVendaSugerido: precoVenda,
-      impostosValor: impostosValor,
-      comissoesValor: comissoesValor,
-      lucroLiquidoEstimado: lucroLiquido,
-      roi: custoTotalOperacional > 0 ? (lucroLiquido / custoTotalOperacional) * 100 : 0
-    });
-  };
-
-  // --- HANDLERS DE SELEÇÃO ---
-  const toggleCheckbox = (categoria, id) => {
-    setSelecoes(prev => {
-      const listaAtual = prev[categoria];
-      if (listaAtual.includes(id)) {
-        return { ...prev, [categoria]: listaAtual.filter(item => item !== id) };
-      } else {
-        return { ...prev, [categoria]: [...listaAtual, id] };
-      }
-    });
-  };
-
-  const formatBRL = (val) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
-  const formatPct = (val) => `${val.toFixed(2)}%`;
-
-  return (
-    <div className="min-h-screen bg-slate-50 font-sans text-slate-800 flex flex-col">
-      
-      {/* HEADER TIPO DASHBOARD */}
-      <header className="bg-slate-900 text-white pt-6 pb-12 px-6 shadow-md">
-        <div className="max-w-7xl mx-auto flex justify-between items-start">
-          <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Briefcase className="w-6 h-6 text-blue-400" />
-              Calculadora de Eventos V1.12
-            </h1>
-            <p className="text-slate-400 text-sm mt-1">Simulação de Custos e Formação de Preço</p>
-          </div>
-          <div className="flex gap-3">
-             <button className="bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition">
-                <Settings className="w-4 h-4" /> Configurar Taxas
-             </button>
-             <button 
-                onClick={() => alert("Função: Gera um PDF técnico com a memória de cálculo.")}
-                className="bg-blue-600 hover:bg-blue-500 px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 shadow-lg transition"
-              >
-                <Download className="w-4 h-4" /> Exportar Orçamento
-             </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto w-full -mt-8 px-4 grid grid-cols-1 lg:grid-cols-12 gap-6 mb-12">
-        
-        {/* ESQUERDA: PARÂMETROS DO EVENTO (8 colunas) */}
-        <section className="lg:col-span-8 space-y-6">
-          
-          {/* Card 1: Dados Gerais */}
-          <div className="bg-white rounded-xl shadow-sm p-6 border border-slate-200">
-            <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
-              <Users className="w-5 h-5 text-slate-500" />
-              Definição do Evento
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="md:col-span-2">
-                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Cliente / Empresa</label>
-                <input 
-                  value={cliente} onChange={e => setCliente(e.target.value)}
-                  className="w-full border border-slate-300 rounded p-2 focus:border-blue-500 outline-none" 
-                  placeholder="Nome do Cliente" 
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Nº Pax (Convidados)</label>
-                <input 
-                  type="number" value={qtdConvidados} onChange={e => setQtdConvidados(Number(e.target.value))}
-                  className="w-full border border-slate-300 rounded p-2 focus:border-blue-500 outline-none font-bold text-blue-900" 
-                />
-              </div>
+    <!-- HEADER -->
+    <header class="bg-slate-900 text-white pt-6 pb-12 px-6 shadow-md">
+        <div class="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+            <div>
+                <h1 class="text-2xl font-bold flex items-center gap-2">
+                    <i data-lucide="briefcase" class="w-6 h-6 text-blue-400"></i>
+                    Calculadora de Eventos V1.12
+                </h1>
+                <p class="text-slate-400 text-sm mt-1">Simulação de Custos e Formação de Preço (Static Version)</p>
             </div>
-          </div>
-
-          {/* Card 2: Composição de Custos Variáveis */}
-          <div className="bg-white rounded-xl shadow-sm p-6 border border-slate-200">
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                <PieChart className="w-5 h-5 text-orange-500" />
-                Custos Variáveis (Por Pessoa)
-              </h2>
-              <span className="text-xs bg-orange-100 text-orange-800 px-2 py-1 rounded font-bold">
-                Impacto: {formatBRL(dre.custoVariavelTotal)}
-              </span>
-            </div>
-            
-            <div className="grid md:grid-cols-2 gap-6">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">Gastronomia (Buffet)</label>
-                <select 
-                  className="w-full p-2 border rounded bg-slate-50"
-                  value={selecoes.buffet} onChange={e => setSelecoes({...selecoes, buffet: e.target.value})}
-                >
-                  <option value="">Selecione uma opção...</option>
-                  {DB_ITENS.buffet.map(item => (
-                    <option key={item.id} value={item.id}>{item.nome} - {formatBRL(item.custoPorPax)}/pax</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">Bebidas (Bar)</label>
-                <select 
-                  className="w-full p-2 border rounded bg-slate-50"
-                  value={selecoes.bebidas} onChange={e => setSelecoes({...selecoes, bebidas: e.target.value})}
-                >
-                  <option value="">Selecione uma opção...</option>
-                  {DB_ITENS.bebidas.map(item => (
-                    <option key={item.id} value={item.id}>{item.nome} - {formatBRL(item.custoPorPax)}/pax</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* Card 3: Composição de Custos Fixos */}
-          <div className="bg-white rounded-xl shadow-sm p-6 border border-slate-200">
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                <Briefcase className="w-5 h-5 text-purple-500" />
-                Custos Fixos & Estrutura
-              </h2>
-              <span className="text-xs bg-purple-100 text-purple-800 px-2 py-1 rounded font-bold">
-                Impacto: {formatBRL(dre.custoFixoTotal)}
-              </span>
-            </div>
-
-            <div className="grid md:grid-cols-2 gap-8">
-              {/* Checkboxes Estrutura */}
-              <div>
-                <h3 className="text-xs font-bold text-slate-400 uppercase mb-3 border-b pb-1">Infraestrutura</h3>
-                <div className="space-y-2">
-                  {DB_ITENS.estrutura.map(item => (
-                    <label key={item.id} className="flex items-center gap-3 p-2 hover:bg-slate-50 rounded cursor-pointer border border-transparent hover:border-slate-100">
-                      <input 
-                        type="checkbox" 
-                        checked={selecoes.estrutura.includes(item.id)}
-                        onChange={() => toggleCheckbox('estrutura', item.id)}
-                        className="w-4 h-4 text-blue-600 rounded"
-                      />
-                      <div className="flex-1 text-sm">
-                        <div className="font-medium text-slate-700">{item.nome}</div>
-                        <div className="text-slate-500 text-xs">{formatBRL(item.custoFixo)}</div>
-                      </div>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              {/* Checkboxes Staff */}
-              <div>
-                <h3 className="text-xs font-bold text-slate-400 uppercase mb-3 border-b pb-1">Staff & Mão de Obra</h3>
-                <div className="space-y-2">
-                  {DB_ITENS.staff.map(item => (
-                    <label key={item.id} className="flex items-center gap-3 p-2 hover:bg-slate-50 rounded cursor-pointer border border-transparent hover:border-slate-100">
-                      <input 
-                        type="checkbox" 
-                        checked={selecoes.staff.includes(item.id)}
-                        onChange={() => toggleCheckbox('staff', item.id)}
-                        className="w-4 h-4 text-blue-600 rounded"
-                      />
-                      <div className="flex-1 text-sm">
-                        <div className="font-medium text-slate-700">{item.nome}</div>
-                        <div className="text-slate-500 text-xs">{formatBRL(item.custoFixo)}</div>
-                      </div>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* DIREITA: DRE EM TEMPO REAL (4 colunas) */}
-        <aside className="lg:col-span-4 space-y-6">
-          
-          {/* Painel Financeiro */}
-          <div className="bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden sticky top-6">
-            <div className="bg-slate-800 p-4 text-white">
-              <h3 className="font-bold flex items-center gap-2">
-                <Calculator className="w-5 h-5" />
-                DRE do Evento
-              </h3>
-            </div>
-            
-            <div className="p-6 space-y-4">
-              
-              {/* Bloco de Custos */}
-              <div className="space-y-2 text-sm">
-                <div className="flex justify-between text-slate-600">
-                  <span>Custo Variável Total</span>
-                  <span>{formatBRL(dre.custoVariavelTotal)}</span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Custo Fixo Total</span>
-                  <span>{formatBRL(dre.custoFixoTotal)}</span>
-                </div>
-                <div className="flex justify-between font-bold text-slate-800 border-t pt-2 mt-2">
-                  <span>Custo Operacional</span>
-                  <span>{formatBRL(dre.custoTotalEvento)}</span>
-                </div>
-                <div className="text-right text-xs text-slate-400">
-                  ({formatBRL(dre.custoPorCabeca)} por convidado)
-                </div>
-              </div>
-
-              {/* Bloco de Formação de Preço (Interativo) */}
-              <div className="bg-blue-50 p-4 rounded-lg space-y-3 mt-4">
-                <h4 className="text-xs font-bold text-blue-800 uppercase mb-2">Premissas de Lucro</h4>
-                
-                <div>
-                  <div className="flex justify-between text-xs mb-1 text-slate-600">
-                    <span>Margem de Lucro Alvo</span>
-                    <strong>{paramsFinanceiros.margemLucroAlvo}%</strong>
-                  </div>
-                  <input 
-                    type="range" min="5" max="50" step="1"
-                    value={paramsFinanceiros.margemLucroAlvo}
-                    onChange={e => setParamsFinanceiros({...paramsFinanceiros, margemLucroAlvo: Number(e.target.value)})}
-                    className="w-full h-2 bg-blue-200 rounded-lg appearance-none cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                   <div className="flex justify-between text-xs mb-1 text-slate-600">
-                    <span>Carga Tributária Total</span>
-                    <strong>{paramsFinanceiros.impostoTotal}%</strong>
-                  </div>
-                  <input 
-                    type="range" min="0" max="30" step="0.5"
-                    value={paramsFinanceiros.impostoTotal}
-                    onChange={e => setParamsFinanceiros({...paramsFinanceiros, impostoTotal: Number(e.target.value)})}
-                    className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer"
-                  />
-                </div>
-              </div>
-  
-              {/* Resultado Final */}
-              <div className="border-t-2 border-slate-100 pt-4 mt-2">
-                <p className="text-sm text-slate-500 mb-1">Preço de Venda Sugerido</p>
-                <div className="text-3xl font-bold text-blue-700">
-                  {formatBRL(dre.precoVendaSugerido)}
-                </div>
-                <div className="flex justify-between mt-2 text-xs text-green-700 bg-green-50 p-2 rounded">
-                  <span>Lucro Líquido Est.</span>
-                  <span className="font-bold">{formatBRL(dre.lucroLiquidoEstimado)}</span>
-                </div>
-              </div>
-
-            </div>
-            
-            {/* Botão de Ação */}
-            <div className="p-4 bg-slate-50 border-t border-slate-200">
-                <button className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 rounded-lg flex items-center justify-center gap-2 transition">
-                  <Save className="w-4 h-4" />
-                  Salvar Orçamento
+            <div class="flex gap-3">
+                <button onclick="alert('Configurações avançadas indisponíveis nesta demo.')" class="bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition">
+                    <i data-lucide="settings" class="w-4 h-4"></i> Configurar Taxas
+                </button>
+                <button onclick="exportarPDF()" class="bg-blue-600 hover:bg-blue-500 px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 shadow-lg transition">
+                    <i data-lucide="download" class="w-4 h-4"></i> Exportar Orçamento
                 </button>
             </div>
-          </div>
+        </div>
+    </header>
 
-          {/* KPI Rápido */}
-          <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-            <h4 className="text-xs font-bold text-slate-400 uppercase mb-2">Análise de Viabilidade</h4>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className={`w-3 h-3 rounded-full ${dre.roi > 20 ? 'bg-green-500' : 'bg-yellow-500'}`}></div>
-                <span className="text-sm font-medium text-slate-700">ROI Projetado</span>
-              </div>
-              <span className="font-mono font-bold text-slate-800">{dre.roi.toFixed(1)}%</span>
+    <!-- MAIN CONTENT -->
+    <main class="max-w-7xl mx-auto w-full -mt-8 px-4 grid grid-cols-1 lg:grid-cols-12 gap-6 mb-12">
+
+        <!-- ESQUERDA: INPUTS -->
+        <section class="lg:col-span-8 space-y-6">
+
+            <!-- Card 1: Dados Gerais -->
+            <div class="bg-white rounded-xl shadow-sm p-6 border border-slate-200">
+                <h2 class="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+                    <i data-lucide="users" class="w-5 h-5 text-slate-500"></i>
+                    Definição do Evento
+                </h2>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div class="md:col-span-2">
+                        <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Cliente / Empresa</label>
+                        <input id="input-cliente" type="text" class="w-full border border-slate-300 rounded p-2 focus:border-blue-500 outline-none" placeholder="Nome do Cliente">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Nº Pax (Convidados)</label>
+                        <input id="input-qtd" type="number" value="100" class="w-full border border-slate-300 rounded p-2 focus:border-blue-500 outline-none font-bold text-blue-900">
+                    </div>
+                </div>
             </div>
-          </div>
+
+            <!-- Card 2: Custos Variáveis -->
+            <div class="bg-white rounded-xl shadow-sm p-6 border border-slate-200">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                        <i data-lucide="pie-chart" class="w-5 h-5 text-orange-500"></i>
+                        Custos Variáveis (Por Pessoa)
+                    </h2>
+                    <span class="text-xs bg-orange-100 text-orange-800 px-2 py-1 rounded font-bold">
+                        Impacto: <span id="impacto-variavel">R$ 0,00</span>
+                    </span>
+                </div>
+                
+                <div class="grid md:grid-cols-2 gap-6">
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">Gastronomia (Buffet)</label>
+                        <select id="select-buffet" class="w-full p-2 border rounded bg-slate-50">
+                            <option value="">Selecione...</option>
+                            <!-- Preenchido via JS -->
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">Bebidas (Bar)</label>
+                        <select id="select-bebidas" class="w-full p-2 border rounded bg-slate-50">
+                            <option value="">Selecione...</option>
+                             <!-- Preenchido via JS -->
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Card 3: Custos Fixos -->
+            <div class="bg-white rounded-xl shadow-sm p-6 border border-slate-200">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                        <i data-lucide="briefcase" class="w-5 h-5 text-purple-500"></i>
+                        Custos Fixos & Estrutura
+                    </h2>
+                    <span class="text-xs bg-purple-100 text-purple-800 px-2 py-1 rounded font-bold">
+                        Impacto: <span id="impacto-fixo">R$ 0,00</span>
+                    </span>
+                </div>
+
+                <div class="grid md:grid-cols-2 gap-8">
+                    <!-- Estrutura -->
+                    <div>
+                        <h3 class="text-xs font-bold text-slate-400 uppercase mb-3 border-b pb-1">Infraestrutura</h3>
+                        <div id="lista-estrutura" class="space-y-2">
+                             <!-- Preenchido via JS -->
+                        </div>
+                    </div>
+
+                    <!-- Staff -->
+                    <div>
+                        <h3 class="text-xs font-bold text-slate-400 uppercase mb-3 border-b pb-1">Staff & Mão de Obra</h3>
+                        <div id="lista-staff" class="space-y-2">
+                             <!-- Preenchido via JS -->
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- DIREITA: DRE / CALCULADORA -->
+        <aside class="lg:col-span-4 space-y-6">
+            
+            <div class="bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden sticky top-6">
+                <div class="bg-slate-800 p-4 text-white">
+                    <h3 class="font-bold flex items-center gap-2">
+                        <i data-lucide="calculator" class="w-5 h-5"></i>
+                        DRE do Evento
+                    </h3>
+                </div>
+                
+                <div class="p-6 space-y-4">
+                    
+                    <!-- Custos -->
+                    <div class="space-y-2 text-sm">
+                        <div class="flex justify-between text-slate-600">
+                            <span>Custo Variável Total</span>
+                            <span id="res-custo-variavel">R$ 0,00</span>
+                        </div>
+                        <div class="flex justify-between text-slate-600">
+                            <span>Custo Fixo Total</span>
+                            <span id="res-custo-fixo">R$ 0,00</span>
+                        </div>
+                        <div class="flex justify-between font-bold text-slate-800 border-t pt-2 mt-2">
+                            <span>Custo Operacional</span>
+                            <span id="res-custo-total">R$ 0,00</span>
+                        </div>
+                        <div class="text-right text-xs text-slate-400">
+                            (<span id="res-custo-pax">R$ 0,00</span> por convidado)
+                        </div>
+                    </div>
+
+                    <!-- Formação de Preço -->
+                    <div class="bg-blue-50 p-4 rounded-lg space-y-3 mt-4">
+                        <h4 class="text-xs font-bold text-blue-800 uppercase mb-2">Premissas de Lucro</h4>
+                        
+                        <!-- Slider Margem -->
+                        <div>
+                            <div class="flex justify-between text-xs mb-1 text-slate-600">
+                                <span>Margem de Lucro Alvo</span>
+                                <strong id="val-margem">25%</strong>
+                            </div>
+                            <input id="range-margem" type="range" min="5" max="50" step="1" value="25" class="w-full h-2 bg-blue-200 rounded-lg appearance-none cursor-pointer">
+                        </div>
+
+                        <!-- Slider Imposto -->
+                        <div>
+                           <div class="flex justify-between text-xs mb-1 text-slate-600">
+                                <span>Carga Tributária Total</span>
+                                <strong id="val-imposto">16.33%</strong>
+                            </div>
+                            <input id="range-imposto" type="range" min="0" max="30" step="0.5" value="16.33" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer">
+                        </div>
+                    </div>
+
+                    <!-- Resultado Final -->
+                    <div class="border-t-2 border-slate-100 pt-4 mt-2">
+                        <p class="text-sm text-slate-500 mb-1">Preço de Venda Sugerido</p>
+                        <div id="res-preco-venda" class="text-3xl font-bold text-blue-700">
+                            R$ 0,00
+                        </div>
+                        <div class="flex justify-between mt-2 text-xs text-green-700 bg-green-50 p-2 rounded">
+                            <span>Lucro Líquido Est.</span>
+                            <span id="res-lucro" class="font-bold">R$ 0,00</span>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="p-4 bg-slate-50 border-t border-slate-200">
+                    <button onclick="salvarOrcamento()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 rounded-lg flex items-center justify-center gap-2 transition">
+                        <i data-lucide="save" class="w-4 h-4"></i>
+                        Salvar Orçamento
+                    </button>
+                </div>
+            </div>
+
+            <!-- KPI ROI -->
+            <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Análise de Viabilidade</h4>
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <div id="indicador-roi" class="w-3 h-3 rounded-full bg-yellow-500"></div>
+                        <span class="text-sm font-medium text-slate-700">ROI Projetado</span>
+                    </div>
+                    <span id="res-roi" class="font-mono font-bold text-slate-800">0.0%</span>
+                </div>
+            </div>
 
         </aside>
 
-      </main>
-    </div>
-  );
-}
+    </main>
+
+    <!-- JAVASCRIPT LOGIC -->
+    <script>
+        // --- 1. BASE DE DADOS (SIMULANDO EXCEL) ---
+        const DB_ITENS = {
+            buffet: [
+                { id: 'b1', nome: "Menu Coquetel Volante", custoPorPax: 85.00 },
+                { id: 'b2', nome: "Jantar Empratado Premium", custoPorPax: 145.00 },
+                { id: 'b3', nome: "Ilhas Gastronômicas", custoPorPax: 110.00 },
+            ],
+            bebidas: [
+                { id: 'd1', nome: "Open Bar Standard (Cerveja/Refri)", custoPorPax: 45.00 },
+                { id: 'd2', nome: "Open Bar Premium (Importados)", custoPorPax: 95.00 },
+                { id: 'd3', nome: "Sem alcoólicos", custoPorPax: 25.00 },
+            ],
+            estrutura: [
+                { id: 'e1', nome: "Locação Salão Principal", custoFixo: 5000.00 },
+                { id: 'e2', nome: "Sonorização e Iluminação Básica", custoFixo: 2500.00 },
+                { id: 'e3', nome: "Painel de LED + DJ", custoFixo: 4000.00 },
+            ],
+            staff: [
+                { id: 's1', nome: "Equipe Segurança/Limpeza", custoFixo: 1200.00 },
+                { id: 's2', nome: "Coordenador de Evento", custoFixo: 800.00 },
+                { id: 's3', nome: "Recepcionistas (2)", custoFixo: 600.00 },
+            ]
+        };
+
+        const PARAMS = {
+            comissaoVendedor: 3.0,
+            custoFinanceiro: 1.5
+        };
+
+        // --- 2. INICIALIZAÇÃO DA UI ---
+        function initUI() {
+            // Preencher Selects
+            const buffetSelect = document.getElementById('select-buffet');
+            DB_ITENS.buffet.forEach(item => {
+                const opt = document.createElement('option');
+                opt.value = item.id;
+                opt.textContent = `${item.nome} - ${formatBRL(item.custoPorPax)}/pax`;
+                buffetSelect.appendChild(opt);
+            });
+
+            const bebidasSelect = document.getElementById('select-bebidas');
+            DB_ITENS.bebidas.forEach(item => {
+                const opt = document.createElement('option');
+                opt.value = item.id;
+                opt.textContent = `${item.nome} - ${formatBRL(item.custoPorPax)}/pax`;
+                bebidasSelect.appendChild(opt);
+            });
+
+            // Preencher Checkboxes Estrutura
+            const estruturaContainer = document.getElementById('lista-estrutura');
+            DB_ITENS.estrutura.forEach(item => {
+                estruturaContainer.innerHTML += createCheckboxHTML('estrutura', item.id, item.nome, item.custoFixo);
+            });
+
+            // Preencher Checkboxes Staff
+            const staffContainer = document.getElementById('lista-staff');
+            DB_ITENS.staff.forEach(item => {
+                staffContainer.innerHTML += createCheckboxHTML('staff', item.id, item.nome, item.custoFixo);
+            });
+
+            // Inicializar Ícones
+            lucide.createIcons();
+            
+            // Rodar cálculo inicial
+            calcular();
+        }
+
+        function createCheckboxHTML(group, id, nome, custo) {
+            return `
+            <label class="flex items-center gap-3 p-2 hover:bg-slate-50 rounded cursor-pointer border border-transparent hover:border-slate-100 transition">
+                <input type="checkbox" data-group="${group}" value="${id}" onchange="calcular()" class="w-4 h-4 text-blue-600 rounded cursor-pointer">
+                <div class="flex-1 text-sm">
+                    <div class="font-medium text-slate-700">${nome}</div>
+                    <div class="text-slate-500 text-xs">${formatBRL(custo)}</div>
+                </div>
+            </label>`;
+        }
+
+        // --- 3. MOTOR DE CÁLCULO ---
+        function calcular() {
+            // Inputs
+            const qtd = parseInt(document.getElementById('input-qtd').value) || 0;
+            const margemAlvo = parseFloat(document.getElementById('range-margem').value);
+            const impostoTotal = parseFloat(document.getElementById('range-imposto').value);
+
+            // Atualizar Labels dos Sliders
+            document.getElementById('val-margem').textContent = margemAlvo + '%';
+            document.getElementById('val-imposto').textContent = impostoTotal + '%';
+
+            // 1. Custo Variável
+            let custoVarUnit = 0;
+            const buffetId = document.getElementById('select-buffet').value;
+            const bebidaId = document.getElementById('select-bebidas').value;
+
+            const itemBuffet = DB_ITENS.buffet.find(i => i.id === buffetId);
+            const itemBebida = DB_ITENS.bebidas.find(i => i.id === bebidaId);
+
+            if (itemBuffet) custoVarUnit += itemBuffet.custoPorPax;
+            if (itemBebida) custoVarUnit += itemBebida.custoPorPax;
+
+            const totalVariavel = custoVarUnit * qtd;
+
+            // 2. Custo Fixo (Varrendo checkboxes)
+            let totalFixo = 0;
+            document.querySelectorAll('input[type="checkbox"]:checked').forEach(chk => {
+                const group = chk.dataset.group;
+                const id = chk.value;
+                const item = DB_ITENS[group].find(i => i.id === id);
+                if (item) totalFixo += item.custoFixo;
+            });
+
+            const custoTotalOperacional = totalVariavel + totalFixo;
+
+            // 3. Formação de Preço (Gross Up)
+            const somaDeducoes = (impostoTotal + PARAMS.comissaoVendedor + PARAMS.custoFinanceiro + margemAlvo) / 100;
+            const divisor = 1 - somaDeducoes;
+            
+            let precoVenda = 0;
+            if (divisor > 0) {
+                precoVenda = custoTotalOperacional / divisor;
+            } else {
+                precoVenda = custoTotalOperacional * 1.5; // Fallback
+            }
+
+            const lucroLiquido = precoVenda * (margemAlvo / 100);
+            const roi = custoTotalOperacional > 0 ? (lucroLiquido / custoTotalOperacional) * 100 : 0;
+
+            // --- 4. ATUALIZAR DOM ---
+            document.getElementById('impacto-variavel').textContent = formatBRL(totalVariavel);
+            document.getElementById('impacto-fixo').textContent = formatBRL(totalFixo);
+            
+            document.getElementById('res-custo-variavel').textContent = formatBRL(totalVariavel);
+            document.getElementById('res-custo-fixo').textContent = formatBRL(totalFixo);
+            document.getElementById('res-custo-total').textContent = formatBRL(custoTotalOperacional);
+            
+            const custoPorPax = qtd > 0 ? custoTotalOperacional / qtd : 0;
+            document.getElementById('res-custo-pax').textContent = formatBRL(custoPorPax);
+
+            document.getElementById('res-preco-venda').textContent = formatBRL(precoVenda);
+            document.getElementById('res-lucro').textContent = formatBRL(lucroLiquido);
+            document.getElementById('res-roi').textContent = roi.toFixed(1) + '%';
+
+            // Indicador Visual ROI
+            const elRoi = document.getElementById('indicador-roi');
+            if (roi > 20) elRoi.className = "w-3 h-3 rounded-full bg-green-500";
+            else if (roi > 10) elRoi.className = "w-3 h-3 rounded-full bg-yellow-500";
+            else elRoi.className = "w-3 h-3 rounded-full bg-red-500";
+        }
+
+        // Helpers e Event Listeners
+        function formatBRL(val) {
+            return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
+        }
+
+        function salvarOrcamento() {
+            const cliente = document.getElementById('input-cliente').value;
+            if(!cliente) {
+                alert("Por favor, preencha o nome do cliente.");
+                return;
+            }
+            alert(`Orçamento para ${cliente} salvo com sucesso! (Simulação)`);
+        }
+
+        function exportarPDF() {
+            alert("A funcionalidade de gerar PDF requer bibliotecas adicionais (ex: jsPDF), mas pode ser integrada aqui facilmente.");
+        }
+
+        // Listeners Globais
+        document.getElementById('input-qtd').addEventListener('input', calcular);
+        document.getElementById('select-buffet').addEventListener('change', calcular);
+        document.getElementById('select-bebidas').addEventListener('change', calcular);
+        document.getElementById('range-margem').addEventListener('input', calcular);
+        document.getElementById('range-imposto').addEventListener('input', calcular);
+
+        // Iniciar
+        initUI();
+
+    </script>
+</body>
+</html>
